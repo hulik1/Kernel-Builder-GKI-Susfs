@@ -365,6 +365,9 @@ struct nm_del_hdr {
 # define DCACHE_DONTCACHE 0
 #endif
 
+#ifndef S_VERITY
+# define S_VERITY 0
+#endif
 #ifndef IS_ENCRYPTED
 # define IS_ENCRYPTED(inode) false
 #endif
@@ -561,11 +564,11 @@ static bool nm_is_kernfs(struct super_block *sb)
     }
 }
 
-static inline int nm_drop_dentry(struct dentry *dentry, unsigned int flags, bool weak)
+static inline int nm_drop_dentry(struct dentry *dentry, unsigned int flags)
 {
     if (flags & LOOKUP_RCU) return -ECHILD;
     d_drop(dentry);
-    return weak ? -ESTALE : 0;
+    return 0;
 }
 
 /* RCU read lock scope guard */
