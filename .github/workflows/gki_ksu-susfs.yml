@@ -705,61 +705,74 @@ jobs:
           if-no-files-found: error
           
       - name: Fetch NoMount KernelSU Module
-        if: inputs.enable_nomount != 'No'
+        if: inputs.enable_nomount == true
         env:
-          NOMOUNT_MODE: ${{ inputs.enable_nomount }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
         run: |
+          set -euo pipefail
+
+          REPO="maxsteeel/nomount"
+          API="https://api.github.com/repos/$REPO"
+
+          api() {
+            curl -fsSL --retry 3 \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" "$API/$1"
+          }
+
+          # Najdi poslední úspěšné sestavení hotového modulu.
+          PAGE=1
+          while :; do
+            RUNS=$(api "actions/workflows/build.yml/runs?per_page=100&page=$PAGE")
+            RUN_ID=$(jq -r '
+              [.workflow_runs[] | select(.conclusion == "success")]
+              | max_by(.created_at) | .id // empty
+            ' <<< "$RUNS")
+
+            if [ -n "$RUN_ID" ]; then
+              break
+            fi
+
+            if [ "$(jq '.workflow_runs | length' <<< "$RUNS")" -eq 0 ]; then
+              echo "::error::No successful NoMount build found."
+              exit 1
+            fi
+
+            PAGE=$((PAGE + 1))
+          done
+
+          # Vyber hotový NoMount modul.
+          ARTIFACTS=$(api "actions/runs/$RUN_ID/artifacts?per_page=100")
+          ARTIFACT_ID=$(jq -er '
+            [.artifacts[] |
+              select(.expired == false and (.name | startswith("NoMount-")))]
+            | max_by(.created_at) | .id // empty
+          ' <<< "$ARTIFACTS") || {
+            echo "::error::No unexpired NoMount module artifact found."
+            exit 1
+          }
+
+          echo ">>> Selected build: https://github.com/$REPO/actions/runs/$RUN_ID"
+
+          TEMP_DIR=$(mktemp -d)
+          trap 'rm -rf "$TEMP_DIR"' EXIT
+
+          # Stažení přes nightly.link.
+          curl -fSL --retry 3 \
+            "https://nightly.link/$REPO/actions/artifacts/$ARTIFACT_ID.zip" \
+            -o "$TEMP_DIR/module.zip"
+
           mkdir -p nomount_extracted
+          unzip -qo "$TEMP_DIR/module.zip" -d nomount_extracted/
 
-          if [ "$NOMOUNT_MODE" = "Canary" ]; then
-            echo ">>> Fetching Canary NoMount module from Run ID: ${NOMOUNT_CANARY_RUN_ID}..."
-            ARTIFACTS_JSON=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/maxsteeel/nomount/actions/runs/${NOMOUNT_CANARY_RUN_ID}/artifacts")
-
-            ARTIFACT_NAME=$(echo "$ARTIFACTS_JSON" | jq -r '.artifacts[] | select(.expired == false and (.name | startswith("NoMount-"))) | .name' | head -n 1)
-            DOWNLOAD_URL=$(echo "$ARTIFACTS_JSON" | jq -r '.artifacts[] | select(.expired == false and (.name | startswith("NoMount-"))) | .archive_download_url' | head -n 1)
-
-            if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
-              echo "[-] Failed to find a non-expired NoMount-* artifact in Run ID ${NOMOUNT_CANARY_RUN_ID}."
-              exit 1
-            fi
-
-            echo "  -> Downloading artifact: $ARTIFACT_NAME"
-            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -o temp_artifact.zip "$DOWNLOAD_URL"
-            unzip -q temp_artifact.zip -d nomount_stage/
-            rm temp_artifact.zip
-
-            # GitHub Actions wraps zip files in an outer archive; unwrap if nested
-            INNER_ZIP=$(find nomount_stage -maxdepth 2 -name "*.zip" | head -n 1)
-            if [ -n "$INNER_ZIP" ]; then
-              echo "  -> Unpacking nested module archive: $(basename "$INNER_ZIP")"
-              unzip -q "$INNER_ZIP" -d nomount_extracted/
-            else
-              cp -r nomount_stage/* nomount_extracted/
-            fi
-            rm -rf nomount_stage
-          else
-            echo ">>> Fetching latest Stable NoMount release module..."
-            RELEASE_JSON=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
-              "https://api.github.com/repos/maxsteeel/nomount/releases/latest")
-
-            DOWNLOAD_URL=$(echo "$RELEASE_JSON" | jq -r '.assets[] | select(.name | endswith(".zip")) | .browser_download_url' | head -n 1)
-
-            if [ -z "$DOWNLOAD_URL" ] || [ "$DOWNLOAD_URL" = "null" ]; then
-              echo "[-] Failed to find a valid zip artifact in the latest release."
-              exit 1
-            fi
-
-            echo "  -> Downloading release artifact: $DOWNLOAD_URL"
-            curl -fsSL -o temp_module.zip "$DOWNLOAD_URL"
-            unzip -q temp_module.zip -d nomount_extracted/
-            rm temp_module.zip
+          if [ ! -f nomount_extracted/module.prop ]; then
+            echo "::error::Downloaded artifact does not contain module.prop."
+            exit 1
           fi
 
-          echo "  -> Success! Extracted contents:"
-          ls -la nomount_extracted/
-        shell: bash
+          echo ">>> NoMount module extracted successfully:"
+          cat nomount_extracted/module.prop
         
       - name: Upload NoMount Module
         if: inputs.enable_nomount != 'No'
