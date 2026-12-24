@@ -380,7 +380,8 @@ jobs:
                   RUN_ID=$(echo "$ENTRY" | cut -d'|' -f1)
                   SHA=$(echo "$ENTRY" | cut -d'|' -f2)
                   
-                  ARTIFACTS_JSON=$(curl -s -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM_REPO/actions/runs/$RUN_ID/artifacts")
+                  # Read up to 100 artifacts so the resolver evaluates the complete run result.
+                  ARTIFACTS_JSON=$(curl -fsSL -H "Authorization: token $GH_TOKEN" "https://api.github.com/repos/$UPSTREAM_REPO/actions/runs/$RUN_ID/artifacts?per_page=100")
                   VALID_ARTIFACTS=$(echo "$ARTIFACTS_JSON" | jq -r '[.artifacts[]? | select(.name | test("(?i)(manager|kernelsu[_-]v|bakasu|sukisu)")) | select(.name | test("(?i)(debug|mappings|gradle|armeabi-v7a|universal|x86_64|riscv64)") | not) | select(.expired == false)] | length')
                   
                   if [ "$VALID_ARTIFACTS" -gt 0 ]; then
