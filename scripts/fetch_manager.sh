@@ -279,8 +279,10 @@ fi
 # 2. DOWNLOAD ARTIFACTS
 # ==========================================
 echo ">>> Requesting artifacts for Run ID: ${TARGET_RUN_ID}..."
-ARTIFACTS_JSON=$(curl -s -H "Authorization: token $GH_TOKEN" \
-  "https://api.github.com/repos/$REPO/actions/runs/$TARGET_RUN_ID/artifacts")
+# GitHub defaults to 30 artifacts per page. Fetch up to 100 so both the
+# standard "manager" and "manager-spoofed" APKs from this run are included.
+ARTIFACTS_JSON=$(curl -fsSL -H "Authorization: token $GH_TOKEN" \
+  "https://api.github.com/repos/$REPO/actions/runs/$TARGET_RUN_ID/artifacts?per_page=100")
 
 # Filter out unneeded architectures, debug/mapping files, and expired artifacts
 DOWNLOAD_URLS=$(echo "$ARTIFACTS_JSON" | jq -r '
